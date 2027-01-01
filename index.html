@@ -186,6 +186,14 @@ body.black #panel .curve svg{color:#fff}
     return (R / 2 + F * (0.375 * u + Math.sin(Math.PI * u) / (2 * Math.PI) + Math.sin(2 * Math.PI * u) / (16 * Math.PI))) / tot;
   }
   var pens = TRAJ.strokes.map(function(s, i){ return document.getElementById('pen' + i); });
+  var PEN = pens.map(function(el){ var a = el.getAttribute('d'), q = a.replace(/^M /, '').split(' L '); el.removeAttribute('stroke-dasharray'); el.removeAttribute('stroke-dashoffset');
+    return { full: a, d: q, p: q.map(function(v){ v = v.split(' '); return [+v[0], +v[1]]; }), last: '' }; });
+  function penTo(i, L, l){
+    var P = PEN[i], n = L.length, k = 1, a = P.full;
+    if (l < L[n-1]) { while (k < n - 1 && L[k] < l) k++; var u = Math.max(0, Math.min(1, (l - L[k-1]) / (L[k] - L[k-1]))), A = P.p[k-1], B = P.p[k];
+      a = 'M ' + P.d.slice(0, k).join(' L ') + ' L ' + (A[0] + (B[0] - A[0]) * u).toFixed(2) + ' ' + (A[1] + (B[1] - A[1]) * u).toFixed(2); }
+    if (a !== P.last) { P.last = a; pens[i].setAttribute('d', a); }
+  }
   var P_DRAW = 1.8, P_BOX = 0.75, P_SETTLE = 0.1, P_PRE = 0,     PROLOGUE = P_DRAW + P_BOX + P_SETTLE;
   var VB = TRAJ.viewBox, BOX = TRAJ.box;
   var lastDraw = 0, W2 = 0, H2 = 0, sigScale = 0;
@@ -206,7 +214,7 @@ body.black #panel .curve svg{color:#fff}
       if (ta <= T[0]) off = L[n-1];
       else if (ta >= T[n-1]) off = 0;
       else { var k = 1; while (T[k] < ta) k++; var u = (ta - T[k-1]) / (T[k] - T[k-1]); off = L[n-1] - (L[k-1] + (L[k] - L[k-1]) * u); }
-      pens[i].style.strokeDashoffset = off;
+      penTo(i, L, L[n-1] - off);
       pens[i].style.visibility = ta <= T[0] ? 'hidden' : 'visible';
     });
     afterDraw(t);
@@ -1118,8 +1126,9 @@ body.black #panel .curve svg{color:#fff}
   if (IOS && 'scrollRestoration' in history) history.scrollRestoration = 'manual';
   function bars(){ if (!IOS || NOBL || window.top !== window) return 0; var f = innerWidth > innerHeight ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height); return Math.max(0, Math.min(200, Math.ceil(f - innerHeight))); }
   function offY(){ return BL ? -document.body.getBoundingClientRect().top : 0; }
+  var layKey = '';
   function layout(){
-    sigScale = 0; lockS = -1; lastClip = '';
+    var key = innerWidth + 'x' + innerHeight + 'x' + bars(); if (key !== layKey) { layKey = key; sigScale = 0; lockS = -1; lastClip = ''; }
     DPR = Math.min(devicePixelRatio||1, 2); W = Math.max(1, innerWidth); VH = Math.max(1, innerHeight); BL = bars(); SH = VH + BL; H = VH + 2 * BL;
     var de = document.documentElement; de.classList.toggle('bars', BL > 0); de.style.setProperty('--bl', BL + 'px'); de.style.setProperty('--fh', H + 'px'); if (BL) scrollTo(0, BL);
     GS = TEXQ ? Math.min(DPR, Math.sqrt(1600000 / (W * H))) * QS : Math.max(0.2, Math.min(1, Math.sqrt(600000 / (W * H))));
@@ -1445,8 +1454,17 @@ body.black #panel .curve svg{color:#fff}
     requestAnimationFrame(frame);
     try { step(now); } catch (err) { perfEl.textContent = 'ERROR: ' + (err && err.message ? err.message : err); }
   }
+  var GO = false, onTime = 0, held = 0, fontsIn = false;
+  (function(){ var ok = function(){ fontsIn = true; }; if (!document.fonts || !document.fonts.load) return ok();
+    Promise.all([document.fonts.load('900 20px hs-vf', 'HECTORSOLE'), document.fonts.load('400 20px hs-vf', 'Vision')]).then(function(){ return document.fonts.ready; }).then(ok, ok); })();
   function step(now){
     var dt = Math.min(0.1, (now - last)/1000); last = now;
+    if (!GO) {
+      held += dt; onTime = dt < 0.04 ? onTime + 1 : 0;
+      if (fontsIn && MEM.ww.length === 3) [0, 1, 2].forEach(function(i){ if (!MEM.src[i]) memSource(i); });   // the logos are prepared now, not during the titles
+      if (paused || scrubbing || (held > 2.5) || (onTime >= 15 && fontsIn && document.readyState === 'complete' && MEM.src[0] && MEM.src[1] && MEM.src[2])) GO = true;
+      if (!paused && !scrubbing) dt = 0;
+    } else if (tl < lockStart()) dt = Math.min(dt, 0.04);
     if (innerWidth !== W || innerHeight !== VH) layout();
     if (BL) { if (Math.abs(offY() - BL) > 1) { scrollTo(0, BL); if (++blBad > 30) { NOBL = true; layout(); scrollTo(0, 0); } } else blBad = 0; }
     ema = ema * 0.9 + dt * 0.1;
